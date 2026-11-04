@@ -64,14 +64,15 @@ typedef struct {
      * they must wake the CANopen task and nothing else. Registered at each communication reset, only
      * if the object's CO_CONFIG_* has CO_CONFIG_FLAG_CALLBACK_PRE (set CO_CONFIG_GLOBAL_FLAG_CALLBACK_PRE
      * in CO_Custom_Config.h). The argument is the object (CO->NMT, CO->em, &CO->SDOserver[i],
-     * &CO->SDOclient[i], CO->HBcons, CO->TIME). SYNC and RPDO are not covered: they are processed by
-     * canopen_app_interrupt(). */
+     * &CO->SDOclient[i], CO->HBcons, CO->TIME, CO->SYNC). SYNC and RPDO are processed by
+     * canopen_app_interrupt(): signalSYNC is for the time of the SYNC (CO_CANrxTimestamp), not a wake. */
     void (*signalNMT)(void* object);
     void (*signalEM)(void* object);
     void (*signalSDOserver)(void* object);
     void (*signalSDOclient)(void* object);
     void (*signalHBconsumer)(void* object);
     void (*signalTIME)(void* object);
+    void (*signalSYNC)(void* object);
 
     uint8_t outStatusLEDGreen; // This will be updated by the stack - Use them for the LED management
     uint8_t outStatusLEDRed;   // This will be updated by the stack - Use them for the LED management

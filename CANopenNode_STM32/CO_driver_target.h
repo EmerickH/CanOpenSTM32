@@ -97,6 +97,10 @@ typedef struct {
     uint16_t timestamp; /*!< FDCAN: timestamp counter at the start of the frame (CAN bit times, wraps at 16 bits) */
 } CO_CANrxMsg_t;
 
+/* The timestamp of the frame whose receive callback runs: for the signal callbacks it calls (the SYNC's, which gets
+ * no message). Interrupt context only. */
+extern volatile uint16_t CO_CANrxTimestamp;
+
 /* Access to received CAN message */
 #define CO_CANrxMsg_readIdent(msg) ((uint16_t)(((CO_CANrxMsg_t*)(msg)))->ident)
 #define CO_CANrxMsg_readDLC(msg)   ((uint8_t)(((CO_CANrxMsg_t*)(msg)))->dlc)
@@ -171,11 +175,11 @@ bool CO_CANphyTx(uint8_t phy, uint16_t* ident, uint8_t* data, uint8_t dlc);
  * (tx true). Same context and rules as above. */
 void CO_CANphyTap(uint8_t phy, bool tx, uint16_t ident, bool rtr, const uint8_t* data, uint8_t dlc);
 
-/* A frame sent straight to phy, outside the queue of the stack, that leaves an event with its time (its timestamp
- * counter at the start of the frame) in the TX event FIFO, under marker. False when the phy is down or its TX FIFO
- * full. Any task, not from an interrupt. */
-bool CO_CANsendStamped(CO_CANmodule_t* CANmodule, uint8_t phy, uint16_t ident, const uint8_t* data, uint8_t dlc,
-                       uint8_t marker);
+/* A frame sent straight to phy, outside the queue of the stack (a frame whose content differs per bus). marker
+ * 0..255: it leaves an event with its time (its timestamp counter at the start of the frame) in the TX event FIFO,
+ * under marker; -1: no event. False when the phy is down or its TX FIFO full. Any task, not from an interrupt. */
+bool CO_CANsendPhy(CO_CANmodule_t* CANmodule, uint8_t phy, uint16_t ident, const uint8_t* data, uint8_t dlc,
+                   int16_t marker);
 /* Takes the TX events of phy until the one of marker: true with *ago, the bit times since the start of that frame
  * (read now: wraps after 65535 bit times). Call with interrupts masked, to read the clock of the caller right
  * after it. */

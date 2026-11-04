@@ -234,6 +234,11 @@ canopen_app_resetCommunication() {
         CO_TIME_initCallbackPre(CO->TIME, CO->TIME, canopenNodeSTM32->signalTIME);
     }
 #endif
+#if (((CO_CONFIG_SYNC) & CO_CONFIG_SYNC_ENABLE) != 0) && (((CO_CONFIG_SYNC) & CO_CONFIG_FLAG_CALLBACK_PRE) != 0)
+    if (canopenNodeSTM32->signalSYNC != NULL) {
+        CO_SYNC_initCallbackPre(CO->SYNC, CO->SYNC, canopenNodeSTM32->signalSYNC);
+    }
+#endif
 
     /* Configure Timer interrupt function for execution every 1 millisecond */
     if (canopenNodeSTM32->timerHandle != NULL) {

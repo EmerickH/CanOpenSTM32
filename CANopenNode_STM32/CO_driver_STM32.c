@@ -55,6 +55,8 @@ volatile uint32_t CO_CANrxLostFrames = 0;       /* See CO_driver_target.h */
 #endif
 #endif /* CO_STM32_FDCAN_Driver */
 
+volatile uint16_t CO_CANrxTimestamp;
+
 /******************************************************************************/
 void
 CO_CANsetConfigurationMode(void* CANptr) {
@@ -78,7 +80,7 @@ CO_CANsetNormalMode(CO_CANmodule_t* CANmodule) {
     if (CANmodule->CANptr != NULL) {
 #ifdef CO_STM32_FDCAN_Driver
 #if CO_STM32_PHY_COUNT > 1
-        /* Both phys start "up" for CO_CANPHY_UP_MS, so that the first broadcasts (NMT reset, TIME) go out */
+        /* Both phys start "up" for CO_CANPHY_UP_MS, so that the first broadcasts (NMT reset, SYNC) go out */
         uint32_t now = HAL_GetTick();
         for (uint8_t p = 0; p < CO_STM32_PHY_COUNT; p++) {
             CANmodule->lastRxMs[p] = now;
@@ -448,8 +450,8 @@ prv_route_send(CO_CANmodule_t* CANmodule, const CO_CANtx_t* buffer, uint8_t phys
 }
 
 bool
-CO_CANsendStamped(CO_CANmodule_t* CANmodule, uint8_t phy, uint16_t ident, const uint8_t* data, uint8_t dlc,
-                  uint8_t marker) {
+CO_CANsendPhy(CO_CANmodule_t* CANmodule, uint8_t phy, uint16_t ident, const uint8_t* data, uint8_t dlc,
+              int16_t marker) {
     if (CANmodule == NULL || phy >= CO_STM32_PHY_COUNT || dlc > 8U || !CANmodule->CANnormal || !CANmodule->up[phy]) {
         return false;
     }
@@ -461,11 +463,13 @@ CO_CANsendStamped(CO_CANmodule_t* CANmodule, uint8_t phy, uint16_t ident, const 
         .ErrorStateIndicator = FDCAN_ESI_ACTIVE,
         .BitRateSwitch = FDCAN_BRS_OFF,
         .FDFormat = FDCAN_CLASSIC_CAN,
-        .TxEventFifoControl = FDCAN_STORE_TX_EVENTS,
-        .MessageMarker = marker,
+        .TxEventFifoControl = marker >= 0 ? FDCAN_STORE_TX_EVENTS : FDCAN_NO_TX_EVENTS,
+        .MessageMarker = marker >= 0 ? (uint32_t)marker : 0U,
     };
     uint8_t copy[8] = {0};
-    memcpy(copy, data, dlc);
+    if (dlc > 0U) {
+        memcpy(copy, data, dlc);
+    }
     FDCAN_HandleTypeDef* hfdcan = prv_phy_handle(CANmodule, phy);
     bool sent = false;
     CO_LOCK_CAN_SEND(CANmodule);
@@ -1079,6 +1083,9 @@ prv_read_can_received_msg(CAN_HandleTypeDef* hcan, uint32_t fifo, uint32_t fifo_
 
     /* Call specific function, which will process the message */
     if (messageFound && buffer != NULL && buffer->CANrx_callback != NULL) {
+#if defined(CO_STM32_FDCAN_Driver) && CO_STM32_TIMESTAMPS
+        CO_CANrxTimestamp = rcvMsg.timestamp;
+#endif
         buffer->CANrx_callback(buffer->object, (void*)&rcvMsg);
     }
 }
