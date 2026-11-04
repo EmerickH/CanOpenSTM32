@@ -47,6 +47,11 @@
 
 /* Number of physical CAN buses served by the one stack (FDCAN only). 1 = the original driver.
  * The application sets 2 (see CO_CANphyRx/CO_CANphyTx below). */
+/* FDCAN timestamp counter on (CO_CANrxMsg_t.timestamp, CO_CANtakeTxStamp()); 0 leaves it off (bootloader) */
+#ifndef CO_STM32_TIMESTAMPS
+#define CO_STM32_TIMESTAMPS 1
+#endif
+
 #ifndef CO_STM32_PHY_COUNT
 #define CO_STM32_PHY_COUNT 1
 #endif
@@ -89,6 +94,7 @@ typedef struct {
     uint32_t ident;  /*!< Standard identifier */
     uint8_t dlc;     /*!< Data length */
     uint8_t data[8]; /*!< Received data */
+    uint16_t timestamp; /*!< FDCAN: timestamp counter at the start of the frame (CAN bit times, wraps at 16 bits) */
 } CO_CANrxMsg_t;
 
 /* Access to received CAN message */
@@ -164,6 +170,16 @@ bool CO_CANphyTx(uint8_t phy, uint16_t* ident, uint8_t* data, uint8_t dlc);
 /* Every frame as on bus phy (physical ident): received (tx false, before CO_CANphyRx), or given to its TX FIFO
  * (tx true). Same context and rules as above. */
 void CO_CANphyTap(uint8_t phy, bool tx, uint16_t ident, bool rtr, const uint8_t* data, uint8_t dlc);
+
+/* A frame sent straight to phy, outside the queue of the stack, that leaves an event with its time (its timestamp
+ * counter at the start of the frame) in the TX event FIFO, under marker. False when the phy is down or its TX FIFO
+ * full. Any task, not from an interrupt. */
+bool CO_CANsendStamped(CO_CANmodule_t* CANmodule, uint8_t phy, uint16_t ident, const uint8_t* data, uint8_t dlc,
+                       uint8_t marker);
+/* Takes the TX events of phy until the one of marker: true with *ago, the bit times since the start of that frame
+ * (read now: wraps after 65535 bit times). Call with interrupts masked, to read the clock of the caller right
+ * after it. */
+bool CO_CANtakeTxStamp(CO_CANmodule_t* CANmodule, uint8_t phy, uint8_t marker, uint16_t* ago);
 
 /* Bits of a standard data frame on the bus with the interframe space, without the stuff bits (up to ~20 % more):
  * a lower bound */

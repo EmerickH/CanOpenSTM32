@@ -193,6 +193,16 @@ CO_CANmodule_init(CO_CANmodule_t* CANmodule, void* CANptr, CO_CANrx_t rxArray[],
      */
 
 #ifdef CO_STM32_FDCAN_Driver
+#if CO_STM32_TIMESTAMPS
+    /* Timestamp counter in CAN bit times: the time of a frame is in its RX element and TX event (CO_CANrxMsg_t,
+     * CO_CANtakeTxStamp()). Configured while the FDCAN is stopped (after its init). */
+    HAL_FDCAN_ConfigTimestampCounter(((CANopenNodeSTM32*)CANptr)->CANHandle, FDCAN_TIMESTAMP_PRESC_1);
+    HAL_FDCAN_EnableTimestampCounter(((CANopenNodeSTM32*)CANptr)->CANHandle, FDCAN_TIMESTAMP_INTERNAL);
+#if CO_STM32_PHY_COUNT > 1
+    HAL_FDCAN_ConfigTimestampCounter(((CANopenNodeSTM32*)CANptr)->CANHandle2, FDCAN_TIMESTAMP_PRESC_1);
+    HAL_FDCAN_EnableTimestampCounter(((CANopenNodeSTM32*)CANptr)->CANHandle2, FDCAN_TIMESTAMP_INTERNAL);
+#endif
+#endif
 #if CO_STM32_PHY_COUNT == 1
     /* One hardware filter per receive buffer (CO_CANrxBufferInit), the others rejected. More buffers than the 28
      * filters of the FDCAN: accept all, software filters only. */
@@ -435,6 +445,58 @@ prv_route_send(CO_CANmodule_t* CANmodule, const CO_CANtx_t* buffer, uint8_t phys
         }
     }
     return pending;
+}
+
+bool
+CO_CANsendStamped(CO_CANmodule_t* CANmodule, uint8_t phy, uint16_t ident, const uint8_t* data, uint8_t dlc,
+                  uint8_t marker) {
+    if (CANmodule == NULL || phy >= CO_STM32_PHY_COUNT || dlc > 8U || !CANmodule->CANnormal || !CANmodule->up[phy]) {
+        return false;
+    }
+    FDCAN_TxHeaderTypeDef hdr = {
+        .Identifier = ident & CANID_MASK,
+        .IdType = FDCAN_STANDARD_ID,
+        .TxFrameType = FDCAN_DATA_FRAME,
+        .DataLength = prv_dlc_map[dlc],
+        .ErrorStateIndicator = FDCAN_ESI_ACTIVE,
+        .BitRateSwitch = FDCAN_BRS_OFF,
+        .FDFormat = FDCAN_CLASSIC_CAN,
+        .TxEventFifoControl = FDCAN_STORE_TX_EVENTS,
+        .MessageMarker = marker,
+    };
+    uint8_t copy[8] = {0};
+    memcpy(copy, data, dlc);
+    FDCAN_HandleTypeDef* hfdcan = prv_phy_handle(CANmodule, phy);
+    bool sent = false;
+    CO_LOCK_CAN_SEND(CANmodule);
+    if (HAL_FDCAN_GetTxFifoFreeLevel(hfdcan) > 0U && HAL_FDCAN_AddMessageToTxFifoQ(hfdcan, &hdr, copy) == HAL_OK) {
+        sent = true;
+        CO_CANphyTap(phy, true, (uint16_t)(ident & CANID_MASK), false, copy, dlc);
+        CANmodule->txFrames[phy]++;
+        CANmodule->txBits[phy] += CO_CANPHY_FRAME_BITS(dlc);
+    }
+    CO_UNLOCK_CAN_SEND(CANmodule);
+    return sent;
+}
+
+bool
+CO_CANtakeTxStamp(CO_CANmodule_t* CANmodule, uint8_t phy, uint8_t marker, uint16_t* ago) {
+    if (CANmodule == NULL || phy >= CO_STM32_PHY_COUNT) {
+        return false;
+    }
+    FDCAN_HandleTypeDef* hfdcan = prv_phy_handle(CANmodule, phy);
+    FDCAN_TxEventFifoTypeDef ev;
+    /* Older events (frames whose stamp was taken too late) are dropped on the way. Bounded by the FIFO size. */
+    for (uint8_t n = 0; n < 32U && (hfdcan->Instance->TXEFS & FDCAN_TXEFS_EFFL) != 0U; n++) {
+        if (HAL_FDCAN_GetTxEvent(hfdcan, &ev) != HAL_OK) {
+            return false;
+        }
+        if (ev.MessageMarker == marker) {
+            *ago = (uint16_t)(HAL_FDCAN_GetTimestampCounter(hfdcan) - (uint16_t)ev.TxTimestamp);
+            return true;
+        }
+    }
+    return false;
 }
 
 /*
@@ -968,6 +1030,9 @@ prv_read_can_received_msg(CAN_HandleTypeDef* hcan, uint32_t fifo, uint32_t fifo_
     if (rcvMsg.dlc > 0) {
         memcpy(rcvMsg.data, rx_data, rcvMsg.dlc);
     }
+#if CO_STM32_TIMESTAMPS
+    rcvMsg.timestamp = (uint16_t)rx_hdr.RxTimestamp;
+#endif
     rcvMsgIdent = rcvMsg.ident;
 #if CO_STM32_PHY_COUNT > 1
     {
