@@ -536,14 +536,27 @@ prv_flush_tx_queue(CO_CANmodule_t* CANmodule, uint8_t phys) {
     CANmodule->CANtxCount = count;
 }
 
-/* A phy went down: abort what it has in its TX FIFO and forget the frames still to be sent on it */
+/* A phy went down: abort what it has in its TX FIFO and forget the frames still to be sent on it. quiet: at once,
+ * and its FDCAN restarted (CO_CANphyQuiet) */
 static void
-prv_phy_down(CO_CANmodule_t* CANmodule, uint8_t phy) {
+prv_phy_down(CO_CANmodule_t* CANmodule, uint8_t phy, bool quiet) {
     CO_LOCK_CAN_SEND(CANmodule);
     /* a frame may have come in since the caller checked */
-    if ((int32_t)(HAL_GetTick() - CANmodule->lastRxMs[phy]) >= (int32_t)CO_CANPHY_UP_MS) {
+    if (quiet || (int32_t)(HAL_GetTick() - CANmodule->lastRxMs[phy]) >= (int32_t)CO_CANPHY_UP_MS) {
+        FDCAN_HandleTypeDef* hfdcan = prv_phy_handle(CANmodule, phy);
         CANmodule->up[phy] = false;
-        HAL_FDCAN_AbortTxRequest(prv_phy_handle(CANmodule, phy), FDCAN_BUFFER_INDEXES);
+        HAL_FDCAN_AbortTxRequest(hfdcan, FDCAN_BUFFER_INDEXES);
+        /* INIT and CCE, then INIT cleared (CCE with it): it rejoins the bus after 11 recessive bits, out of any
+         * retransmission. By hand rather than HAL_FDCAN_Stop/Start: the HAL state stays busy (sends go on) and
+         * INIT is always cleared, even if its read back is late. A frame on its way is cut: the caller has nobody
+         * left to receive it. */
+        if (quiet && hfdcan->State == HAL_FDCAN_STATE_BUSY) {
+            FDCAN_GlobalTypeDef* can = hfdcan->Instance;
+            SET_BIT(can->CCCR, FDCAN_CCCR_INIT);
+            for (uint32_t n = 0; n < 100000U && (can->CCCR & FDCAN_CCCR_INIT) == 0U; n++) {}
+            SET_BIT(can->CCCR, FDCAN_CCCR_CCE);
+            CLEAR_BIT(can->CCCR, FDCAN_CCCR_INIT);
+        }
         CO_CANtx_t* buffer = &CANmodule->txArray[0];
         for (uint16_t i = CANmodule->txSize; i > 0U; i--, buffer++) {
             buffer->phyPending &= (uint8_t)~(1U << phy);
@@ -793,7 +806,7 @@ CO_CANmodule_process(CO_CANmodule_t* CANmodule) {
         prv_busoff_recover(prv_phy_handle(CANmodule, p));
         /* signed difference: a frame may be stamped by an interrupt after "now" was read */
         if (CANmodule->up[p] && (int32_t)(now - CANmodule->lastRxMs[p]) >= (int32_t)CO_CANPHY_UP_MS) {
-            prv_phy_down(CANmodule, p);
+            prv_phy_down(CANmodule, p, false);
         }
         /* The errors of a bus that is down (unused connector) don't count */
         uint32_t err = 0;
@@ -832,6 +845,13 @@ CO_CANmodule_process(CO_CANmodule_t* CANmodule) {
         CO_LOCK_CAN_SEND(CANmodule);
         prv_flush_tx_queue(CANmodule, (uint8_t)((1U << CO_STM32_PHY_COUNT) - 1U));
         CO_UNLOCK_CAN_SEND(CANmodule);
+    }
+}
+
+void
+CO_CANphyQuiet(CO_CANmodule_t* CANmodule, uint8_t phy) {
+    if (CANmodule != NULL && phy < CO_STM32_PHY_COUNT && CANmodule->CANnormal) {
+        prv_phy_down(CANmodule, phy, true);
     }
 }
 

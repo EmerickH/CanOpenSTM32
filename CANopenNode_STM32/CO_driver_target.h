@@ -198,6 +198,12 @@ typedef struct {
 } CO_CANphyStatus_t;
 
 void CO_CANphyGetStatus(CO_CANmodule_t* CANmodule, uint8_t phy, CO_CANphyStatus_t* status);
+
+/* Palais: phy down at once, until a frame is received: its frames waiting are forgotten, nothing more is sent on it,
+ * and its FDCAN is restarted (INIT set and cleared; it still acknowledges the frames of the others). For a bus that
+ * loses its nodes (power cut, reset), so that the controller doesn't send to an empty bus, whose missing
+ * acknowledgements drive it error passive. Any task, not from an interrupt. */
+void CO_CANphyQuiet(CO_CANmodule_t* CANmodule, uint8_t phy);
 #endif
 
 /* Data storage object for one entry */
