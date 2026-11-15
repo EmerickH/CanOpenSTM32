@@ -85,11 +85,19 @@ typedef struct {
 extern CANopenNodeSTM32* canopenNodeSTM32;
 
 /* This function will initialize the required CANOpen Stack objects, allocate the memory and prepare stack for
- * communication reset*/
+ * communication reset.
+ * Palais: returns 0, 1 (no memory for the stack), 2 (storage), or CANOPEN_APP_INIT_RESET + the error of
+ * canopen_app_resetCommunication() (1 CAN, 2 LSS, 3 CANopen, 4 PDO init) */
+#define CANOPEN_APP_INIT_RESET 10
 int canopen_app_init(CANopenNodeSTM32* canopenSTM32);
+/* Palais: called by canopen_app_process() when the reset communication asked by NMT failed (its error, as above:
+ * 1..4). Weak: the default resets the MCU; the application may record a fault instead. Must not return to a
+ * stack used as is (CAN left in configuration mode). */
+void canopen_app_reset_failed(int err);
 /* This function will provide the microseconds clock, can be overridden by user */
 uint32_t canopen_app_get_time();
-/* This function will reset the CAN communication periperhal and also the CANOpen stack variables */
+/* This function will reset the CAN communication periperhal and also the CANOpen stack variables.
+ * Returns 0, or 1 CAN, 2 LSS, 3 CANopen, 4 PDO init failed */
 int canopen_app_resetCommunication();
 /* This function will check the input buffers and any outstanding tasks that are not time critical, this function should
  * be called regurarly from your code (i.e from your while(1)).

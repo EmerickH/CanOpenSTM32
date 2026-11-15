@@ -124,8 +124,17 @@ canopen_app_init(CANopenNodeSTM32* _canopenNodeSTM32) {
     }
 #endif
 
-    canopen_app_resetCommunication();
-    return 0;
+    /* Palais: its errors returned too (CAN, LSS, CANopen, PDO init: a node left half initialized, silent) */
+    int resetErr = canopen_app_resetCommunication();
+    return resetErr != 0 ? CANOPEN_APP_INIT_RESET + resetErr : 0;
+}
+
+/* Palais: a reset communication that failed, called by canopen_app_process(). The application overrides
+ * it with its own fault record; by default, a reset (the OD back to its defaults: no storage) */
+__weak void
+canopen_app_reset_failed(int err) {
+    log_printf("CANopenNode - Reset communication failed: %d\n", err);
+    HAL_NVIC_SystemReset();
 }
 
 __weak uint32_t
@@ -291,7 +300,10 @@ canopen_app_process(void) {
             HAL_TIM_Base_Stop_IT(canopenNodeSTM32->timerHandle);
         }
         log_printf("CANopenNode Reset Communication request\n");
-        canopen_app_resetCommunication(); // Reset Communication routine
+        int resetErr = canopen_app_resetCommunication(); // Reset Communication routine
+        if (resetErr != 0) {
+            canopen_app_reset_failed(resetErr);
+        }
         return 0;
     } else if (reset_status == CO_RESET_APP) {
         log_printf("CANopenNode Device Reset\n");
