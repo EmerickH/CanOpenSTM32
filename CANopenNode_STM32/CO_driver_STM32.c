@@ -80,11 +80,12 @@ CO_CANsetNormalMode(CO_CANmodule_t* CANmodule) {
     if (CANmodule->CANptr != NULL) {
 #ifdef CO_STM32_FDCAN_Driver
 #if CO_STM32_PHY_COUNT > 1
-        /* Both phys start "up" for CO_CANPHY_UP_MS, so that the first broadcasts (NMT reset, SYNC) go out */
-        uint32_t now = HAL_GetTick();
+        /* Both phys start down: a phy sends once a frame was received on it (nodes send their heartbeat every
+         * 250 ms). Up at start, an empty bus acknowledged nothing: its TEC went to 128 (error passive), and stays
+         * there until frames are acknowledged (only a Bus_Off recovery or a reset of the peripheral clears it) */
         for (uint8_t p = 0; p < CO_STM32_PHY_COUNT; p++) {
-            CANmodule->lastRxMs[p] = now;
-            CANmodule->up[p] = true;
+            CANmodule->lastRxMs[p] = 0U;
+            CANmodule->up[p] = false;
         }
         HAL_FDCAN_Start(((CANopenNodeSTM32*)CANmodule->CANptr)->CANHandle2);
 #endif
@@ -149,6 +150,8 @@ CO_CANmodule_init(CO_CANmodule_t* CANmodule, void* CANptr, CO_CANrx_t rxArray[],
         CANmodule->errOldPhy[p] = 0U;
         CANmodule->lastRxMs[p] = 0U;
         CANmodule->up[p] = false;
+        CANmodule->quietAt[p] = 0U;
+        CANmodule->quietHold[p] = 0U;
         CANmodule->lost[p] = 0U;
         CANmodule->dropped[p] = 0U;
         CANmodule->rxFrames[p] = 0U;
@@ -849,8 +852,10 @@ CO_CANmodule_process(CO_CANmodule_t* CANmodule) {
 }
 
 void
-CO_CANphyQuiet(CO_CANmodule_t* CANmodule, uint8_t phy) {
+CO_CANphyQuiet(CO_CANmodule_t* CANmodule, uint8_t phy, uint32_t holdMs) {
     if (CANmodule != NULL && phy < CO_STM32_PHY_COUNT && CANmodule->CANnormal) {
+        CANmodule->quietAt[phy] = HAL_GetTick();
+        CANmodule->quietHold[phy] = holdMs;
         prv_phy_down(CANmodule, phy, true);
     }
 }
@@ -1061,9 +1066,15 @@ prv_read_can_received_msg(CAN_HandleTypeDef* hcan, uint32_t fifo, uint32_t fifo_
 #if CO_STM32_PHY_COUNT > 1
     {
         uint8_t phy = prv_phy_of(CANModule_local, hfdcan);
-        /* Any frame, even one that is dropped below, shows the bus is alive */
-        CANModule_local->lastRxMs[phy] = HAL_GetTick();
-        CANModule_local->up[phy] = true;
+        /* Any frame, even one that is dropped below, shows the bus is alive, except within the hold of a quiet */
+        uint32_t now = HAL_GetTick();
+        if (CANModule_local->quietHold[phy] != 0U && now - CANModule_local->quietAt[phy] >= CANModule_local->quietHold[phy]) {
+            CANModule_local->quietHold[phy] = 0U;
+        }
+        if (CANModule_local->quietHold[phy] == 0U) {
+            CANModule_local->lastRxMs[phy] = now;
+            CANModule_local->up[phy] = true;
+        }
         CANModule_local->rxFrames[phy]++;
         CANModule_local->rxBits[phy] += CO_CANPHY_FRAME_BITS(rcvMsg.dlc);
         CO_CANphyTap(phy, false, (uint16_t)(rcvMsg.ident & CANID_MASK), (rcvMsg.ident & FLAG_RTR) != 0, rcvMsg.data,

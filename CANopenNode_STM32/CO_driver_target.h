@@ -144,6 +144,8 @@ typedef struct {
     uint32_t errOldPhy[CO_STM32_PHY_COUNT];       /* last error flags (PSR) of each phy that is up */
     volatile uint32_t lastRxMs[CO_STM32_PHY_COUNT]; /* HAL tick of the last frame received on each phy */
     volatile bool_t up[CO_STM32_PHY_COUNT];       /* a frame was received in the last CO_CANPHY_UP_MS */
+    volatile uint32_t quietAt[CO_STM32_PHY_COUNT];  /* HAL tick of the last CO_CANphyQuiet() with a hold */
+    volatile uint32_t quietHold[CO_STM32_PHY_COUNT]; /* ms after quietAt in which no frame brings the phy up, 0: none */
     volatile uint32_t lost[CO_STM32_PHY_COUNT];   /* receive FIFO overruns */
     volatile uint32_t dropped[CO_STM32_PHY_COUNT]; /* frames routed to a phy that was down */
     /* frames received (all, before the id filter) and queued for sending, and their bits (CO_CANPHY_FRAME_BITS):
@@ -202,8 +204,10 @@ void CO_CANphyGetStatus(CO_CANmodule_t* CANmodule, uint8_t phy, CO_CANphyStatus_
 /* Palais: phy down at once, until a frame is received: its frames waiting are forgotten, nothing more is sent on it,
  * and its FDCAN is restarted (INIT set and cleared; it still acknowledges the frames of the others). For a bus that
  * loses its nodes (power cut, reset), so that the controller doesn't send to an empty bus, whose missing
- * acknowledgements drive it error passive. Any task, not from an interrupt. */
-void CO_CANphyQuiet(CO_CANmodule_t* CANmodule, uint8_t phy);
+ * acknowledgements drive it error passive. holdMs: the frames received in this time don't bring it up (the last
+ * heartbeats of nodes whose supply was cut: they run ~600 ms on their capacitors), 0 for none. Any task, not from an
+ * interrupt. */
+void CO_CANphyQuiet(CO_CANmodule_t* CANmodule, uint8_t phy, uint32_t holdMs);
 #endif
 
 /* Data storage object for one entry */
