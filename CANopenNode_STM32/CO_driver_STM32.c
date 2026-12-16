@@ -838,6 +838,11 @@ CO_CANmodule_process(CO_CANmodule_t* CANmodule) {
             if (errAll & FDCAN_PSR_EP) {
                 status |= CO_CAN_ERRRX_PASSIVE | CO_CAN_ERRTX_PASSIVE;
             }
+
+            /* Palais: as the single bus code, the (non-latching) TX overflow is cleared when the transmitter is not passive */
+            if ((status & CO_CAN_ERRTX_PASSIVE) == 0U) {
+                status &= 0xFFFFU ^ CO_CAN_ERRTX_OVERFLOW;
+            }
         }
         CANmodule->CANerrorStatus = status;
     }
